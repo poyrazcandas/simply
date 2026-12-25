@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class TrackerStore: ObservableObject {
@@ -55,9 +56,21 @@ final class TrackerStore: ObservableObject {
         var log = self.log(for: dateKey)
         log.date = dateKey
         log.completedHabitIds = Array(visibleCompletedIds(for: dateKey))
-        log.rating = DailyLog.clampRating(log.rating)
+        if let rating = log.rating {
+            log.rating = DailyLog.clampRating(rating)
+        }
         log.fullTime = DateKeys.isFullTimeDay(dateKey)
         return log
+    }
+
+    func previousDayPlan(for dateKey: String) -> String {
+        let previous = DateKeys.addDays(dateKey, -1)
+        return (data.logs[previous]?.nextDayPlan ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func openDay(_ dateKey: String) {
+        selectedTab = .daily
+        changeDate(to: dateKey)
     }
 
     func changeDate(to next: String) {
@@ -97,6 +110,40 @@ final class TrackerStore: ObservableObject {
         let key = dateKey ?? selectedDateKey
         mutateLog(dateKey: key, immediate: true) { log in
             log.rating = DailyLog.clampRating(rating)
+        }
+    }
+
+    func setRest(_ rest: Bool, dateKey: String? = nil) {
+        let key = dateKey ?? selectedDateKey
+        mutateLog(dateKey: key, immediate: true) { log in
+            log.rest = rest
+        }
+    }
+
+    func setNextDayPlan(_ text: String, dateKey: String? = nil) {
+        let key = dateKey ?? selectedDateKey
+        mutateLog(dateKey: key, immediate: false) { log in
+            log.nextDayPlan = text
+        }
+    }
+
+    func exportTracker() {
+        flushPendingLogSave()
+        let snapshot = normalize(data)
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "simply-tracker.json"
+        panel.allowedContentTypes = [.json]
+        panel.begin { response in
+            guard response == .OK, let dest = panel.url else { return }
+            do {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                let payload = try encoder.encode(snapshot)
+                try payload.write(to: dest, options: .atomic)
+            } catch {
+                NSLog("simply: failed to export tracker.json: \(error)")
+            }
         }
     }
 
@@ -168,7 +215,9 @@ final class TrackerStore: ObservableObject {
         var log = displayLog(for: dateKey)
         update(&log)
         log.date = dateKey
-        log.rating = DailyLog.clampRating(log.rating)
+        if let rating = log.rating {
+            log.rating = DailyLog.clampRating(rating)
+        }
         log.fullTime = DateKeys.isFullTimeDay(dateKey)
         data.logs[dateKey] = log
         if immediate {
@@ -267,8 +316,11 @@ final class TrackerStore: ObservableObject {
         for (key, log) in raw.logs {
             var copy = log
             copy.date = key
-            copy.rating = DailyLog.clampRating(log.rating)
+            if let rating = log.rating {
+                copy.rating = DailyLog.clampRating(rating)
+            }
             copy.fullTime = DateKeys.isFullTimeDay(key)
+            copy.nextDayPlan = log.nextDayPlan
             logs[key] = copy
         }
         next.logs = logs

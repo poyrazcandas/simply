@@ -16,14 +16,14 @@ struct HabitManagerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Settings")
-                    .font(.stoic( 11, weight: .semibold))
+                Text("Habits")
+                    .font(.stoic(11, weight: .semibold))
                     .tracking(1.6)
                     .textCase(.uppercase)
                     .foregroundStyle(AppTheme.primary.opacity(0.75))
-                Text("Habit Manager")
-                    .font(.stoic( 32, weight: .semibold))
-                Text("Add, edit, or remove habits. Deleted habits stay in past logs safely.")
+                Text("Your habits")
+                    .font(.stoic(32, weight: .semibold))
+                Text("Add, rename, or move habits between the four parts of the day.")
                     .font(.title3)
                     .foregroundStyle(AppTheme.mutedText)
             }
@@ -37,30 +37,30 @@ struct HabitManagerView: View {
 
     private var addCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add New Habit")
+            Text("Add a habit")
                 .font(.title3.weight(.semibold))
-            Text("Choose a name and which part of your day it belongs to")
-                .foregroundStyle(AppTheme.mutedText)
-            HStack(alignment: .bottom, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Habit Name").font(.subheadline.weight(.medium))
-                    TextField("e.g. Morning meditation", text: $newTitle)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(add)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Time block").font(.subheadline.weight(.medium))
-                    Picker("", selection: $newCategory) {
-                        ForEach(Categories.order) { cat in
-                            Text(Categories.labels[cat] ?? cat.rawValue).tag(cat)
-                        }
+            HStack(alignment: .center, spacing: 12) {
+                TextField("Name", text: $newTitle)
+                    .textFieldStyle(.plain)
+                    .font(.stoic(15))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(AppTheme.secondary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(AppTheme.border, lineWidth: 1)
+                    )
+                    .onSubmit(add)
+                Picker("", selection: $newCategory) {
+                    ForEach(Categories.order) { cat in
+                        Text(Categories.labels[cat] ?? cat.rawValue).tag(cat)
                     }
-                    .labelsHidden()
-                    .frame(width: 180)
                 }
+                .labelsHidden()
+                .frame(width: 180)
                 Button(action: add) {
                     Label("Add habit", systemImage: "plus")
-                        .font(.stoic( 15, weight: .semibold))
+                        .font(.stoic(15, weight: .semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                 }
@@ -69,23 +69,19 @@ struct HabitManagerView: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppTheme.primary.opacity(0.5), lineWidth: 2))
                 .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .padding(14)
-            .background(AppTheme.muted.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
         }
         .chromeCard(accent: AppTheme.primary)
     }
 
     private var listCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Your Habits")
-                .font(.title3.weight(.semibold))
             Text(
                 store.habits.isEmpty
-                    ? "Four time blocks below. Add habits above, then drag between blocks to organize."
+                    ? "Four time blocks. Add habits above, then drag between blocks to organize."
                     : "\(store.habits.count) active habit\(store.habits.count == 1 ? "" : "s"). Drag to reorder or move between blocks."
             )
             .foregroundStyle(AppTheme.mutedText)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 ForEach(Categories.order) { cat in
                     categoryColumn(cat, habits: grouped[cat] ?? [])
                 }
@@ -100,37 +96,37 @@ struct HabitManagerView: View {
             HStack {
                 Label(Categories.labels[category] ?? "", systemImage: icon(for: category))
                     .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer()
                 Text("\(habits.count)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(AppTheme.mutedText)
             }
-            if habits.isEmpty {
-                Text(Categories.emptyMessages[category] ?? "")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.mutedText)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, minHeight: 80)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(style: StrokeStyle(lineWidth: 1, dash: [5]))
-                            .foregroundStyle(draggingId == nil ? AppTheme.border : AppTheme.primary)
-                    )
-                    .dropDestination(for: String.self) { items, _ in
-                        guard let id = items.first else { return false }
-                        store.moveHabit(activeId: id, targetCategory: category, overId: nil)
-                        draggingId = nil
-                        return true
-                    }
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(habits) { habit in
-                        habitRow(habit, in: category)
+            ScrollView {
+                if habits.isEmpty {
+                    Text(Categories.emptyMessages[category] ?? "")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.mutedText)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 80)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(style: StrokeStyle(lineWidth: 1, dash: [5]))
+                                .foregroundStyle(draggingId == nil ? AppTheme.border : AppTheme.primary)
+                        )
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(habits) { habit in
+                            habitRow(habit, in: category)
+                        }
                     }
                 }
             }
+            .frame(maxHeight: 420)
         }
         .timeBlockCard(accent)
+        .frame(maxWidth: .infinity, alignment: .top)
         .dropDestination(for: String.self) { items, _ in
             guard let id = items.first else { return false }
             store.moveHabit(activeId: id, targetCategory: category, overId: nil)
@@ -144,7 +140,9 @@ struct HabitManagerView: View {
             if editingId == habit.id {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Name", text: $editTitle)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
+                        .padding(8)
+                        .background(AppTheme.secondary, in: RoundedRectangle(cornerRadius: 8))
                     Picker("Block", selection: $editCategory) {
                         ForEach(Categories.order) { cat in
                             Text(Categories.labels[cat] ?? cat.rawValue).tag(cat)
@@ -163,19 +161,15 @@ struct HabitManagerView: View {
                 .background(AppTheme.muted.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(AppTheme.primary.opacity(0.4), lineWidth: 2))
             } else {
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "line.3.horizontal")
                         .foregroundStyle(AppTheme.mutedText)
+                        .padding(.top, 2)
                         .help("Drag to move \(habit.title)")
                     Text(habit.title)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
-                    Text(Categories.labels[habit.category] ?? "")
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(AppTheme.blockAccent(habit.category).opacity(0.18), in: Capsule())
+                        .font(.stoic(14, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
                         editingId = habit.id
                         editTitle = habit.title

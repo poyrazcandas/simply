@@ -41,27 +41,33 @@ struct DailyLog: Identifiable, Codable, Hashable {
     var date: String
     var completedHabitIds: [String]
     var highlight: String
-    var rating: Int
+    var rating: Int?
     var fullTime: Bool?
+    var rest: Bool
+    var nextDayPlan: String
 
     var id: String { date }
 
     enum CodingKeys: String, CodingKey {
-        case date, completedHabitIds, highlight, rating, fullTime
+        case date, completedHabitIds, highlight, rating, fullTime, rest, nextDayPlan
     }
 
     init(
         date: String,
         completedHabitIds: [String] = [],
         highlight: String = "",
-        rating: Int = 5,
-        fullTime: Bool? = true
+        rating: Int? = nil,
+        fullTime: Bool? = true,
+        rest: Bool = false,
+        nextDayPlan: String = ""
     ) {
         self.date = date
         self.completedHabitIds = completedHabitIds
         self.highlight = highlight
-        self.rating = DailyLog.clampRating(rating)
+        self.rating = rating.map(DailyLog.clampRating)
         self.fullTime = fullTime
+        self.rest = rest
+        self.nextDayPlan = nextDayPlan
     }
 
     init(from decoder: Decoder) throws {
@@ -69,18 +75,29 @@ struct DailyLog: Identifiable, Codable, Hashable {
         date = try c.decodeIfPresent(String.self, forKey: .date) ?? ""
         completedHabitIds = try c.decodeIfPresent([String].self, forKey: .completedHabitIds) ?? []
         highlight = try c.decodeIfPresent(String.self, forKey: .highlight) ?? ""
-        rating = DailyLog.clampRating(try c.decodeIfPresent(Int.self, forKey: .rating) ?? 5)
+        if let raw = try c.decodeIfPresent(Int.self, forKey: .rating) {
+            rating = DailyLog.clampRating(raw)
+        } else {
+            rating = nil
+        }
         fullTime = try c.decodeIfPresent(Bool.self, forKey: .fullTime)
+        rest = try c.decodeIfPresent(Bool.self, forKey: .rest) ?? false
+        nextDayPlan = try c.decodeIfPresent(String.self, forKey: .nextDayPlan) ?? ""
     }
 
-    static let `default` = DailyLog(date: "", completedHabitIds: [], highlight: "", rating: 5, fullTime: true)
+    static let `default` = DailyLog(date: "", completedHabitIds: [], highlight: "", rating: nil, fullTime: true)
 
     static func clampRating(_ value: Int) -> Int {
         min(10, max(1, value))
     }
 
     static func blank(date: String) -> DailyLog {
-        DailyLog(date: date, completedHabitIds: [], highlight: "", rating: 5, fullTime: true)
+        DailyLog(date: date, completedHabitIds: [], highlight: "", rating: nil, fullTime: true)
+    }
+
+    var hasRating: Bool {
+        guard let rating else { return false }
+        return (1...10).contains(rating)
     }
 }
 

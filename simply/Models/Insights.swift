@@ -33,6 +33,25 @@ struct HabitStreakStats: Identifiable {
     var id: String { habitId }
 }
 
+struct WeeklyRecap {
+    var start: String
+    var end: String
+    var loggedDays: Int
+    var restDays: Int
+    var perfectDays: Int
+    var averageRating: Double?
+    var strongestHabit: String?
+    var blockHits: [(HabitCategory, Int)]
+}
+
+struct HighlightEntry: Identifiable {
+    var date: String
+    var highlight: String
+    var rating: Int?
+    var rest: Bool
+    var id: String { date }
+}
+
 struct InsightsPayload {
     var habitImpacts: [HabitImpact]
     var timeBlockImpacts: [TimeBlockImpact]
@@ -40,13 +59,15 @@ struct InsightsPayload {
     var perfectDayCount: Int
     var totalLoggedDays: Int
     var today: String
+    var weeklyRecap: WeeklyRecap
+    var highlights: [HighlightEntry]
 }
 
 enum Insights {
     static func compute(_ data: TrackerData, today: String = DateKeys.formatDateKey(Date())) -> InsightsPayload {
         let habits = data.habits
         let logs = data.logs
-        let ratedLogs = logs.values.filter { (1...10).contains($0.rating) }
+        let ratedLogs = logs.values.filter { $0.hasRating && !$0.rest }
         let sortedDates = logs.keys.sorted()
 
         var streaks = habits.map { habit in
@@ -61,13 +82,17 @@ enum Insights {
         }
         streaks.sort { $0.currentStreak > $1.currentStreak }
 
+        let impacts = habitImpacts(habits: habits, ratedLogs: Array(ratedLogs))
+
         return InsightsPayload(
-            habitImpacts: habitImpacts(habits: habits, ratedLogs: ratedLogs),
-            timeBlockImpacts: timeBlockImpacts(habits: habits, ratedLogs: ratedLogs),
+            habitImpacts: impacts,
+            timeBlockImpacts: timeBlockImpacts(habits: habits, ratedLogs: Array(ratedLogs)),
             habitStreaks: streaks,
             perfectDayCount: ratedLogs.filter { DailyProgress.isPerfectDay(habits: habits, log: $0) }.count,
             totalLoggedDays: ratedLogs.count,
-            today: today
+            today: today,
+            weeklyRecap: weeklyRecap(habits: habits, logs: logs, impacts: impacts, today: today),
+            highlights: highlightEntries(logs: logs)
         )
     }
 
@@ -89,13 +114,23 @@ enum Insights {
         log.completedHabitIds.contains(habitId)
     }
 
+    private static func isRest(_ date: String, logs: [String: DailyLog]) -> Bool {
+        logs[date]?.rest == true
+    }
+
     private static func currentStreak(habitId: String, logs: [String: DailyLog], today: String) -> Int {
         var streak = 0
         var cursor = today
-        if let todayLog = logs[today], !isCompleted(habitId, log: todayLog) {
+        if let todayLog = logs[today], !todayLog.rest, !isCompleted(habitId, log: todayLog) {
+            cursor = DateKeys.addDays(today, -1)
+        } else if logs[today]?.rest == true {
             cursor = DateKeys.addDays(today, -1)
         }
         while let log = logs[cursor] {
+            if log.rest {
+                cursor = DateKeys.addDays(cursor, -1)
+                continue
+            }
             if !isCompleted(habitId, log: log) { break }
             streak += 1
             cursor = DateKeys.addDays(cursor, -1)
@@ -106,8 +141,21 @@ enum Insights {
     private static func bestStreak(habitId: String, sortedDates: [String], logs: [String: DailyLog]) -> Int {
         var best = 0
         var current = 0
+        var previous: String?
         for date in sortedDates {
-            if let log = logs[date], isCompleted(habitId, log: log) {
+            if let previous, DateKeys.daysBetween(previous, date) > 1 {
+                var gap = DateKeys.addDays(previous, 1)
+                var onlyRest = true
+                while gap < date {
+                    if logs[gap]?.rest != true { onlyRest = false; break }
+                    gap = DateKeys.addDays(gap, 1)
+                }
+                if !onlyRest { current = 0 }
+            }
+            previous = date
+            guard let log = logs[date] else { continue }
+            if log.rest { continue }
+            if isCompleted(habitId, log: log) {
                 current += 1
                 best = max(best, current)
             } else {
@@ -118,9 +166,13 @@ enum Insights {
     }
 
     private static func neverMissTwice(habitId: String, logs: [String: DailyLog], today: String) -> Bool {
-        let yesterday = DateKeys.addDays(today, -1)
+        var yesterday = DateKeys.addDays(today, -1)
+        while isRest(yesterday, logs: logs) {
+            yesterday = DateKeys.addDays(yesterday, -1)
+        }
         guard let yesterdayLog = logs[yesterday] else { return false }
         if isCompleted(habitId, log: yesterdayLog) { return false }
+        if logs[today]?.rest == true { return false }
         guard let todayLog = logs[today] else { return true }
         return !isCompleted(habitId, log: todayLog)
     }
@@ -130,10 +182,11 @@ enum Insights {
             var completedRatings: [Int] = []
             var missedRatings: [Int] = []
             for log in ratedLogs {
+                guard let rating = log.rating else { continue }
                 if isCompleted(habit.id, log: log) {
-                    completedRatings.append(log.rating)
+                    completedRatings.append(rating)
                 } else {
-                    missedRatings.append(log.rating)
+                    missedRatings.append(rating)
                 }
             }
             let doneAvg = average(completedRatings)
@@ -186,8 +239,8 @@ enum Insights {
                     completedIds: Set(log.completedHabitIds),
                     fullTime: DailyProgress.isLogFullTime(log)
                 )
-                if block.isComplete {
-                    ratings.append(log.rating)
+                if block.isComplete, let rating = log.rating {
+                    ratings.append(rating)
                 }
             }
             return TimeBlockImpact(
@@ -199,6 +252,72 @@ enum Insights {
                 habitCount: blockHabits.count
             )
         }
+    }
+
+    private static func weeklyRecap(
+        habits: [Habit],
+        logs: [String: DailyLog],
+        impacts: [HabitImpact],
+        today: String
+    ) -> WeeklyRecap {
+        let start = DateKeys.addDays(today, -6)
+        var loggedDays = 0
+        var restDays = 0
+        var perfectDays = 0
+        var ratings: [Int] = []
+        var blockHits: [(HabitCategory, Int)] = Categories.order.map { ($0, 0) }
+
+        var cursor = start
+        while cursor <= today {
+            if let log = logs[cursor] {
+                if log.rest {
+                    restDays += 1
+                } else {
+                    let mark = DailyProgress.dayMark(habits: habits, log: log)
+                    if mark != .empty { loggedDays += 1 }
+                    if DailyProgress.isPerfectDay(habits: habits, log: log) { perfectDays += 1 }
+                    if let rating = log.rating { ratings.append(rating) }
+                    for index in blockHits.indices {
+                        let category = blockHits[index].0
+                        let block = DailyProgress.getBlockProgress(
+                            habits: habits,
+                            category: category,
+                            completedIds: Set(log.completedHabitIds),
+                            fullTime: DailyProgress.isLogFullTime(log)
+                        )
+                        if block.isComplete {
+                            blockHits[index].1 += 1
+                        }
+                    }
+                }
+            }
+            cursor = DateKeys.addDays(cursor, 1)
+        }
+
+        return WeeklyRecap(
+            start: start,
+            end: today,
+            loggedDays: loggedDays,
+            restDays: restDays,
+            perfectDays: perfectDays,
+            averageRating: average(ratings)?.rounded(toPlaces: 1),
+            strongestHabit: impacts.first(where: { $0.hasEnoughData })?.title,
+            blockHits: blockHits
+        )
+    }
+
+    private static func highlightEntries(logs: [String: DailyLog]) -> [HighlightEntry] {
+        logs.values
+            .filter { !$0.highlight.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.rest }
+            .sorted { $0.date > $1.date }
+            .map {
+                HighlightEntry(
+                    date: $0.date,
+                    highlight: $0.highlight.trimmingCharacters(in: .whitespacesAndNewlines),
+                    rating: $0.rating,
+                    rest: $0.rest
+                )
+            }
     }
 }
 

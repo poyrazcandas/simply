@@ -99,4 +99,34 @@ enum DateKeys {
     static func isFullTimeDay(_ key: String) -> Bool {
         !isWeekend(key)
     }
+
+    static func startOfMonth(_ key: String) -> String {
+        let date = parseDateKey(key)
+        let comps = calendar.dateComponents([.year, .month], from: date)
+        return formatDateKey(calendar.date(from: comps) ?? date)
+    }
+
+    static func addMonths(_ key: String, _ delta: Int) -> String {
+        let date = parseDateKey(startOfMonth(key))
+        let next = calendar.date(byAdding: .month, value: delta, to: date) ?? date
+        return formatDateKey(next)
+    }
+
+    static func daysInMonth(_ key: String) -> Int {
+        let date = parseDateKey(startOfMonth(key))
+        return calendar.range(of: .day, in: .month, for: date)?.count ?? 30
+    }
+
+    static func monthTitle(_ key: String) -> String {
+        parseDateKey(startOfMonth(key)).formatted(.dateTime.month(.wide).year())
+    }
+
+    /// Monday-first weekday index for the first of the month. Mon=0 … Sun=6.
+    static func leadingBlanksMondayFirst(_ monthKey: String) -> Int {
+        daysFromMonday(parseDateKey(startOfMonth(monthKey)))
+    }
+
+    static func dayKey(monthKey: String, day: Int) -> String {
+        addDays(startOfMonth(monthKey), day - 1)
+    }
 }

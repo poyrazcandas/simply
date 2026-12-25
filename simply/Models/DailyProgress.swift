@@ -30,8 +30,26 @@ enum DailyProgress {
         var display: String
         var isComplete: Bool
         var hasHabits: Bool
+        var completed: Int
+        var required: Int
+        var total: Int
         var todosChecked: Bool?
         var plannedNextDayChecked: Bool?
+
+        var quotaHint: String {
+            guard hasHabits else { return "—" }
+            if total <= required {
+                return "\(completed)/\(total)"
+            }
+            return "need \(required) of \(total)"
+        }
+    }
+
+    enum DayMark: Equatable {
+        case empty
+        case partial
+        case complete
+        case rest
     }
 
     static func getBlockProgress(
@@ -55,6 +73,9 @@ enum DailyProgress {
                         display: "—",
                         isComplete: false,
                         hasHabits: false,
+                        completed: 0,
+                        required: 0,
+                        total: 0,
                         plannedNextDayChecked: true
                     )
                 }
@@ -63,6 +84,9 @@ enum DailyProgress {
                     display: plannedNextDayChecked ? "1/1" : "0/1",
                     isComplete: plannedNextDayChecked,
                     hasHabits: true,
+                    completed: plannedNextDayChecked ? 1 : 0,
+                    required: 1,
+                    total: 0,
                     plannedNextDayChecked: plannedNextDayChecked
                 )
             }
@@ -74,12 +98,23 @@ enum DailyProgress {
                 display: "\(min(completed, required))/\(required)",
                 isComplete: completed >= required && plannedNextDayChecked,
                 hasHabits: true,
+                completed: completed,
+                required: required,
+                total: block.count,
                 plannedNextDayChecked: plannedNextDayChecked
             )
         }
 
         if block.isEmpty {
-            return BlockProgress(percent: 0, display: "—", isComplete: false, hasHabits: false)
+            return BlockProgress(
+                percent: 0,
+                display: "—",
+                isComplete: false,
+                hasHabits: false,
+                completed: 0,
+                required: 0,
+                total: 0
+            )
         }
 
         let required = requiredCount(category: category, total: block.count, fullTime: fullTime)
@@ -94,6 +129,9 @@ enum DailyProgress {
                 display: "\(min(completed, required))/\(required)",
                 isComplete: completed >= required && todosChecked,
                 hasHabits: true,
+                completed: completed,
+                required: required,
+                total: block.count,
                 todosChecked: todosChecked
             )
         }
@@ -102,7 +140,10 @@ enum DailyProgress {
             percent: percent,
             display: "\(min(completed, required))/\(required)",
             isComplete: completed >= required,
-            hasHabits: true
+            hasHabits: true,
+            completed: completed,
+            required: required,
+            total: block.count
         )
     }
 
@@ -120,10 +161,26 @@ enum DailyProgress {
     }
 
     static func isPerfectDay(habits: [Habit], log: DailyLog) -> Bool {
-        isPerfectDay(habits: habits, completedIds: Set(log.completedHabitIds), fullTime: isLogFullTime(log))
+        if log.rest { return false }
+        return isPerfectDay(habits: habits, completedIds: Set(log.completedHabitIds), fullTime: isLogFullTime(log))
     }
 
     static func computeCompleteDayCount(habits: [Habit], logs: [String: DailyLog]) -> Int {
         logs.values.filter { isPerfectDay(habits: habits, log: $0) }.count
+    }
+
+    static func dayMark(habits: [Habit], log: DailyLog?) -> DayMark {
+        guard let log else { return .empty }
+        if log.rest { return .rest }
+        let hasChecks = !log.completedHabitIds.isEmpty
+        let hasText = !log.highlight.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !log.nextDayPlan.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !hasChecks && !hasText && log.rating == nil {
+            return .empty
+        }
+        if isPerfectDay(habits: habits, log: log) {
+            return .complete
+        }
+        return .partial
     }
 }

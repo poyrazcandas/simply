@@ -20,7 +20,7 @@ struct AppShellView: View {
                 if !store.loaded {
                     VStack {
                         Spacer()
-                        Text("Loading your planner…")
+                        Text("Loading…")
                             .foregroundStyle(AppTheme.mutedText)
                         Spacer()
                     }
@@ -33,7 +33,7 @@ struct AppShellView: View {
         .background(AppTheme.background)
         .foregroundStyle(AppTheme.text)
         .fontDesign(.serif)
-        .navigationTitle("simply — Daily planner & habit tracker")
+        .navigationTitle("simply")
         .focusEffectDisabled()
         .onAppear { focusedTab = store.selectedTab }
         .onChange(of: store.selectedTab) { _, tab in

@@ -7,6 +7,8 @@ struct DailyView: View {
     private var completedIds: Set<String> { Set(log.completedHabitIds) }
     private var grouped: [HabitCategory: [Habit]] { Categories.groupHabitsByCategory(store.habits) }
     private var fullTime: Bool { DailyProgress.isLogFullTime(log) }
+    @State private var calendarOpen = false
+    @State private var visibleMonth = DateKeys.startOfMonth(DateKeys.formatDateKey(Date()))
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -16,8 +18,25 @@ struct DailyView: View {
                 saving: store.saving,
                 savedFlash: store.savedFlash,
                 streak: DailyProgress.computeCompleteDayCount(habits: store.habits, logs: store.logs),
-                onDateChange: { store.changeDate(to: $0) }
+                rest: log.rest,
+                habits: store.habits,
+                logs: store.logs,
+                onDateChange: { store.changeDate(to: $0) },
+                onRestChange: { store.setRest($0) },
+                onOpenCalendar: {
+                    visibleMonth = DateKeys.startOfMonth(store.selectedDateKey)
+                    calendarOpen.toggle()
+                }
             )
+
+            let yesterdayPlan = store.previousDayPlan(for: store.selectedDateKey)
+            if !yesterdayPlan.isEmpty {
+                YesterdayPlanBanner(plan: yesterdayPlan)
+            }
+
+            if log.rest {
+                RestDayBanner()
+            }
 
             GeometryReader { geo in
                 ScrollView {
@@ -28,6 +47,7 @@ struct DailyView: View {
                         habitRow(width: geo.size.width)
                     }
                     .padding(.bottom, 8)
+                    .opacity(log.rest ? 0.55 : 1)
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                 .clipped()
@@ -37,9 +57,40 @@ struct DailyView: View {
                 DailyReflectionCard(
                     highlight: log.highlight,
                     rating: log.rating,
+                    nextDayPlan: log.nextDayPlan,
+                    rest: log.rest,
                     onHighlight: { store.setHighlight($0) },
-                    onRating: { store.setRating($0) }
+                    onRating: { store.setRating($0) },
+                    onNextDayPlan: { store.setNextDayPlan($0) }
                 )
+            }
+        }
+        .onKeyPress(.leftArrow) {
+            store.shiftDate(-1)
+            return .handled
+        }
+        .onKeyPress(.rightArrow) {
+            store.shiftDate(1)
+            return .handled
+        }
+        .overlay(alignment: .topLeading) {
+            if calendarOpen {
+                MonthLogCalendar(
+                    monthKey: visibleMonth,
+                    selectedDate: store.selectedDateKey,
+                    todayKey: store.todayKey,
+                    habits: store.habits,
+                    logs: store.logs,
+                    onMonthChange: { visibleMonth = $0 },
+                    onPick: { key in
+                        store.changeDate(to: key)
+                        calendarOpen = false
+                    },
+                    onClose: { calendarOpen = false }
+                )
+                .padding(.top, 92)
+                .padding(.leading, 8)
+                .zIndex(30)
             }
         }
     }
@@ -120,21 +171,22 @@ struct DateNavigator: View {
     var saving: Bool
     var savedFlash: Bool
     var streak: Int
+    var rest: Bool
+    var habits: [Habit]
+    var logs: [String: DailyLog]
     var onDateChange: (String) -> Void
-
-    @State private var calendarOpen = false
+    var onRestChange: (Bool) -> Void
+    var onOpenCalendar: () -> Void
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Daily planner")
+                Text("Daily")
                     .font(.stoic( 11, weight: .semibold))
                     .tracking(1.6)
                     .textCase(.uppercase)
                     .foregroundStyle(AppTheme.primary.opacity(0.75))
-                Button {
-                    calendarOpen.toggle()
-                } label: {
+                Button(action: onOpenCalendar) {
                     HStack(spacing: 8) {
                         Image(systemName: "calendar")
                             .foregroundStyle(AppTheme.primary)
@@ -142,7 +194,7 @@ struct DateNavigator: View {
                             .font(.stoic( 22, weight: .semibold))
                             .lineLimit(1)
                         if Features.dailyProgress {
-                            Text("💪 \(streak)")
+                            Text("\(streak) perfect")
                                 .font(.stoic( 13, weight: .semibold).monospacedDigit())
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -163,31 +215,23 @@ struct DateNavigator: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .popover(isPresented: $calendarOpen) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Pick a day")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(AppTheme.mutedText)
-                        DatePicker(
-                            "",
-                            selection: Binding(
-                                get: { DateKeys.parseDateKey(date) },
-                                set: {
-                                    onDateChange(DateKeys.formatDateKey($0))
-                                    calendarOpen = false
-                                }
-                            ),
-                            displayedComponents: .date
-                        )
-                        .datePickerStyle(.graphical)
-                        .labelsHidden()
-                    }
-                    .padding(12)
-                    .frame(width: 320)
-                }
             }
             Spacer()
             HStack(spacing: 10) {
+                Button(rest ? "Rest day" : "Mark rest") {
+                    onRestChange(!rest)
+                }
+                .buttonStyle(.plain)
+                .font(.stoic( 13, weight: .semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background((rest ? AppTheme.mutedText : AppTheme.secondary).opacity(rest ? 0.28 : 1), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(AppTheme.border, lineWidth: 2)
+                )
+                .help(rest ? "This day is marked as rest" : "Mark this day as rest so it does not count as a miss")
+
                 HStack(spacing: 8) {
                     Text(saving ? "Saving…" : (savedFlash ? "Saved" : " "))
                         .font(.caption.weight(.medium))
@@ -403,11 +447,23 @@ struct ProgressMiniCard: View {
                     .foregroundStyle(accent)
                 Spacer()
                 if progress.hasHabits {
-                    Text(progress.isComplete ? "\(progress.display) · Done" : "\(progress.display) · \(progress.percent)%")
+                    Text(progressCaption(progress))
                         .font(.caption.monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 } else {
                     Text("—").foregroundStyle(AppTheme.mutedText).font(.caption)
                 }
+            }
+            if progress.hasHabits, progress.total > 0 {
+                Text(progress.quotaHint)
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.mutedText)
+            }
+            if category == .night, Features.dailyProgress {
+                Text(progress.plannedNextDayChecked == true ? "Next day planned" : "Plan next day to close")
+                    .font(.caption2)
+                    .foregroundStyle(progress.plannedNextDayChecked == true ? AppTheme.palette(.emerald) : Color.red.opacity(0.9))
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
@@ -430,13 +486,197 @@ struct ProgressMiniCard: View {
         )
         .frame(maxWidth: .infinity, alignment: .top)
     }
+
+    private func progressCaption(_ progress: DailyProgress.BlockProgress) -> String {
+        if progress.isComplete {
+            return "\(progress.display) · Done"
+        }
+        return "\(progress.completed)/\(max(progress.total, progress.required)) · \(progress.percent)%"
+    }
+}
+
+struct YesterdayPlanBanner: View {
+    var plan: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "sunrise")
+                .foregroundStyle(AppTheme.palette(.amber))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("From last night")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.mutedText)
+                Text(plan)
+                    .font(.stoic(15, weight: .medium))
+                    .foregroundStyle(AppTheme.text)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(AppTheme.palette(.amber).opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(AppTheme.palette(.amber).opacity(0.35), lineWidth: 1)
+        )
+    }
+}
+
+struct RestDayBanner: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "moon.zzz")
+                .foregroundStyle(AppTheme.mutedText)
+            Text("Rest day. This one stays out of streaks and Insights.")
+                .font(.stoic(14, weight: .medium))
+                .foregroundStyle(AppTheme.mutedText)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(AppTheme.muted.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+struct MonthLogCalendar: View {
+    var monthKey: String
+    var selectedDate: String
+    var todayKey: String
+    var habits: [Habit]
+    var logs: [String: DailyLog]
+    var onMonthChange: (String) -> Void
+    var onPick: (String) -> Void
+    var onClose: () -> Void
+
+    private let weekdays = ["M", "T", "W", "T", "F", "S", "S"]
+
+    private var weeks: [[Int?]] {
+        let blanks = DateKeys.leadingBlanksMondayFirst(monthKey)
+        let days = DateKeys.daysInMonth(monthKey)
+        var cells: [Int?] = Array(repeating: nil, count: blanks) + (1...days).map { Optional($0) }
+        while cells.count % 7 != 0 { cells.append(nil) }
+        return stride(from: 0, to: cells.count, by: 7).map { Array(cells[$0..<($0 + 7)]) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button {
+                    onMonthChange(DateKeys.addMonths(monthKey, -1))
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Text(DateKeys.monthTitle(monthKey))
+                    .font(.stoic(15, weight: .semibold))
+                Spacer()
+                Button {
+                    onMonthChange(DateKeys.addMonths(monthKey, 1))
+                } label: {
+                    Image(systemName: "chevron.right")
+                }
+                .buttonStyle(.plain)
+                Button("Close", action: onClose)
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.mutedText)
+            }
+
+            HStack(spacing: 6) {
+                ForEach(Array(weekdays.enumerated()), id: \.offset) { _, day in
+                    Text(day)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.mutedText)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+                HStack(spacing: 6) {
+                    ForEach(Array(week.enumerated()), id: \.offset) { _, day in
+                        if let day {
+                            dayCell(day)
+                        } else {
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 32)
+                        }
+                    }
+                }
+                .frame(height: 32)
+            }
+
+            HStack(spacing: 12) {
+                legend("Logged", AppTheme.primary)
+                legend("Perfect", AppTheme.palette(.emerald))
+                legend("Rest", AppTheme.mutedText)
+            }
+            .font(.caption2)
+            .foregroundStyle(AppTheme.mutedText)
+        }
+        .padding(12)
+        .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+    }
+
+    private func dayCell(_ day: Int) -> some View {
+        let key = DateKeys.dayKey(monthKey: monthKey, day: day)
+        let mark = DailyProgress.dayMark(habits: habits, log: logs[key])
+        return Button {
+            onPick(key)
+        } label: {
+            VStack(spacing: 3) {
+                Text("\(day)")
+                    .font(.stoic(12, weight: key == selectedDate ? .semibold : .regular))
+                Circle()
+                    .fill(markColor(mark))
+                    .frame(width: 5, height: 5)
+                    .opacity(mark == .empty ? 0 : 1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(key == selectedDate ? AppTheme.primary.opacity(0.28) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(key == todayKey ? AppTheme.primary.opacity(0.7) : Color.clear, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Day \(day)")
+    }
+
+    private func markColor(_ mark: DailyProgress.DayMark) -> Color {
+        switch mark {
+        case .empty: return .clear
+        case .partial: return AppTheme.primary
+        case .complete: return AppTheme.palette(.emerald)
+        case .rest: return AppTheme.mutedText
+        }
+    }
+
+    private func legend(_ title: String, _ color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(title)
+        }
+    }
 }
 
 struct DailyReflectionCard: View {
     var highlight: String
-    var rating: Int
+    var rating: Int?
+    var nextDayPlan: String
+    var rest: Bool
     var onHighlight: (String) -> Void
     var onRating: (Int) -> Void
+    var onNextDayPlan: (String) -> Void
 
     private var amber: Color { AppTheme.palette(.amber) }
 
@@ -457,26 +697,39 @@ struct DailyReflectionCard: View {
                 Spacer(minLength: 0)
             }
             HStack(alignment: .top, spacing: 12) {
-                ZStack(alignment: .topLeading) {
-                    TextEditor(text: Binding(get: { highlight }, set: onHighlight))
-                        .font(.body)
-                        .foregroundStyle(AppTheme.text)
-                        .scrollContentBackground(.hidden)
-                        .padding(6)
-                    if highlight.isEmpty {
-                        Text("Best moment today…")
-                            .foregroundStyle(AppTheme.mutedText)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 14)
-                            .allowsHitTesting(false)
+                VStack(alignment: .leading, spacing: 8) {
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: Binding(get: { highlight }, set: onHighlight))
+                            .font(.body)
+                            .foregroundStyle(AppTheme.text)
+                            .scrollContentBackground(.hidden)
+                            .padding(6)
+                        if highlight.isEmpty {
+                            Text(rest ? "Anything worth noting…" : "Best moment today…")
+                                .foregroundStyle(AppTheme.mutedText)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 14)
+                                .allowsHitTesting(false)
+                        }
                     }
+                    .frame(maxWidth: .infinity, minHeight: 64, maxHeight: 80)
+                    .background(AppTheme.secondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(amber.opacity(0.35), lineWidth: 1)
+                    )
+
+                    TextField("One line for tomorrow…", text: Binding(get: { nextDayPlan }, set: onNextDayPlan))
+                        .textFieldStyle(.plain)
+                        .font(.stoic(14))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(AppTheme.secondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(AppTheme.border.opacity(0.8), lineWidth: 1)
+                        )
                 }
-                .frame(maxWidth: .infinity, minHeight: 88, maxHeight: 110)
-                .background(AppTheme.secondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(amber.opacity(0.35), lineWidth: 1)
-                )
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -484,22 +737,36 @@ struct DailyReflectionCard: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(AppTheme.text)
                         Spacer()
-                        Text("\(rating)")
-                            .font(.stoic(24, weight: .semibold))
-                            .foregroundStyle(amber)
-                        + Text("/10")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.mutedText)
+                        if let rating {
+                            Text("\(rating)")
+                                .font(.stoic(24, weight: .semibold))
+                                .foregroundStyle(amber)
+                            + Text("/10")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.mutedText)
+                        } else {
+                            Text("—")
+                                .font(.stoic(24, weight: .semibold))
+                                .foregroundStyle(AppTheme.mutedText)
+                        }
                     }
-                    Slider(
-                        value: Binding(
-                            get: { Double(rating) },
-                            set: { onRating(Int($0.rounded())) }
-                        ),
-                        in: 1...10,
-                        step: 1
-                    )
-                    .tint(amber)
+                    HStack(spacing: 4) {
+                        ForEach(1...10, id: \.self) { value in
+                            Button {
+                                onRating(value)
+                            } label: {
+                                Text("\(value)")
+                                    .font(.stoic(11, weight: .semibold).monospacedDigit())
+                                    .frame(maxWidth: .infinity, minHeight: 26)
+                                    .background(
+                                        rating == value ? amber.opacity(0.35) : AppTheme.muted,
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    )
+                                    .foregroundStyle(rating == value ? AppTheme.text : AppTheme.mutedText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                     HStack {
                         Text("Rough")
                         Spacer()
@@ -507,9 +774,14 @@ struct DailyReflectionCard: View {
                     }
                     .font(.caption)
                     .foregroundStyle(AppTheme.mutedText)
+                    if rating == nil {
+                        Text("Tap a number when you have a rating.")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.mutedText)
+                    }
                 }
                 .padding(12)
-                .frame(width: 260)
+                .frame(width: 280)
                 .background(AppTheme.secondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)

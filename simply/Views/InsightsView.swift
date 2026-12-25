@@ -16,11 +16,14 @@ struct InsightsView: View {
 
         VStack(alignment: .leading, spacing: 28) {
             VStack(alignment: .leading, spacing: 4) {
-                Label("Insights & Analytics", systemImage: "chart.bar")
-                    .font(.stoic( 24, weight: .semibold))
-                Text("Based on \(data.totalLoggedDays) logged day\(data.totalLoggedDays == 1 ? "" : "s") with ratings.")
+                Label("Insights", systemImage: "chart.bar")
+                    .font(.stoic(24, weight: .semibold))
+                Text("Based on \(data.totalLoggedDays) rated day\(data.totalLoggedDays == 1 ? "" : "s"). Rest days stay out.")
                     .foregroundStyle(AppTheme.mutedText)
             }
+
+            weeklyRecapCard(data.weeklyRecap)
+            highlightLedger(data.highlights)
 
             VStack(alignment: .leading, spacing: 12) {
                 Label("Energy & Routine Correlations", systemImage: "bolt.fill")
@@ -48,14 +51,108 @@ struct InsightsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func weeklyRecapCard(_ recap: WeeklyRecap) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("This week")
+                .font(.headline)
+            Text("\(DateKeys.formatDisplayDate(recap.start, today: store.todayKey)) → today")
+                .font(.caption)
+                .foregroundStyle(AppTheme.mutedText)
+            HStack(spacing: 12) {
+                recapStat("Logged", "\(recap.loggedDays)")
+                recapStat("Rest", "\(recap.restDays)")
+                recapStat("Perfect", "\(recap.perfectDays)")
+                recapStat("Avg rating", recap.averageRating.map { String(format: "%.1f", $0) } ?? "—")
+            }
+            if let habit = recap.strongestHabit {
+                Text("Strongest signal so far: \(habit)")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.mutedText)
+            }
+            HStack(spacing: 8) {
+                ForEach(recap.blockHits, id: \.0) { category, hits in
+                    Text("\(Categories.labels[category] ?? "") · \(hits)/7")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(AppTheme.blockAccent(category).opacity(0.16), in: Capsule())
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.card.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(AppTheme.border.opacity(0.8), lineWidth: 2))
+    }
+
+    private func recapStat(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(AppTheme.mutedText)
+            Text(value)
+                .font(.stoic(22, weight: .semibold).monospacedDigit())
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.secondary, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func highlightLedger(_ entries: [HighlightEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Highlight ledger")
+                .font(.headline)
+            Text("The lines you wrote at the end of the day. Click one to open that day.")
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.mutedText)
+            if entries.isEmpty {
+                Text("Write a highlight on Daily and it will land here.")
+                    .foregroundStyle(AppTheme.mutedText)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(entries) { entry in
+                        Button {
+                            store.openDay(entry.date)
+                        } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(DateKeys.formatDisplayDate(entry.date, today: store.todayKey))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.mutedText)
+                                    Text(entry.rest && entry.highlight.isEmpty ? "Rest day" : entry.highlight)
+                                        .font(.stoic(15, weight: .medium))
+                                        .foregroundStyle(AppTheme.text)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                Spacer(minLength: 8)
+                                if let rating = entry.rating {
+                                    Text("\(rating)/10")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(AppTheme.palette(.amber))
+                                }
+                            }
+                            .padding(10)
+                            .background(AppTheme.secondary, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.card.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(AppTheme.border.opacity(0.8), lineWidth: 2))
+    }
+
     private func timeBlockCard(_ block: TimeBlockImpact, maxBlock: Double) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(block.label) Block")
+            Text(block.label)
                 .font(.headline)
             Text(
                 block.habitCount == 0
                     ? "No habits in this block"
-                    : "\(block.habitCount) habit\(block.habitCount == 1 ? "" : "s") · all complete"
+                    : "Quota met on rated days"
             )
             .font(.caption)
             .foregroundStyle(AppTheme.mutedText)
@@ -63,11 +160,11 @@ struct InsightsView: View {
                 Text("N/A").foregroundStyle(AppTheme.mutedText)
             } else if let avg = block.avgRating {
                 Text("\(avg, specifier: "%.1f")")
-                    .font(.stoic( 28, weight: .bold).monospacedDigit())
+                    .font(.stoic(28, weight: .bold).monospacedDigit())
                 + Text(" / 10").foregroundStyle(AppTheme.mutedText)
                 ProgressView(value: avg / maxBlock)
                     .tint(AppTheme.blockAccent(block.category))
-                Text("\(block.blockCompleteDays) of \(block.eligibleDays) rated days with full block")
+                Text("\(block.blockCompleteDays) of \(block.eligibleDays) rated days met the quota")
                     .font(.caption)
                     .foregroundStyle(AppTheme.mutedText)
             } else {
@@ -140,7 +237,7 @@ struct InsightsView: View {
                 .font(.caption)
                 .foregroundStyle(AppTheme.mutedText)
             Text("\(data.perfectDayCount)")
-                .font(.stoic( 36, weight: .bold).monospacedDigit())
+                .font(.stoic(36, weight: .bold).monospacedDigit())
                 .foregroundStyle(AppTheme.palette(.emerald))
             ProgressView(value: Double(perfectRate) / 100)
                 .tint(AppTheme.palette(.emerald))
@@ -157,7 +254,7 @@ struct InsightsView: View {
     private func streaksTable(_ rows: [HabitStreakStats]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Streaks & Consistency").font(.headline)
-            Text("Current streak counts through today if completed, otherwise through yesterday.")
+            Text("Current streak counts through today if completed, otherwise through yesterday. Rest days do not break a streak.")
                 .font(.subheadline)
                 .foregroundStyle(AppTheme.mutedText)
             if rows.isEmpty {
@@ -205,7 +302,7 @@ struct InsightsView: View {
     }
 
     private func categoryBadge(_ category: HabitCategory) -> some View {
-        Text(category.rawValue)
+        Text(Categories.labels[category] ?? category.rawValue)
             .font(.caption2.weight(.medium))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
